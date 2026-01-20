@@ -1,0 +1,229 @@
+openapi: 3.0.3
+info:
+  title: Loyalty Points Quote Service API
+  version: 1.0.0
+  description: |
+    API for calculating loyalty points earned from a fare amount.
+
+    Notes:
+    - The main service exposes `/v1/points/quote` and `/health` on the configured HTTP host/port.
+    - If observability metrics are enabled, a Prometheus endpoint is exposed at `/metrics` on a separate HTTP server/port.
+servers:
+  - url: http://{host}:{port}
+    description: Main HTTP server
+    variables:
+      host:
+        default: localhost
+      port:
+        default: "8080"
+  - url: http://{host}:{metricsPort}
+    description: Metrics HTTP server (enabled when observability.metricsEnabled=true)
+    variables:
+      host:
+        default: localhost
+      metricsPort:
+        default: "9090"
+paths:
+  /v1/points/quote:
+    post:
+      summary: Compute a loyalty points quote
+      description: |
+        Calculates base points and any applicable tier and promotion bonuses.
+
+        Validation rules (400 VALIDATION_ERROR):
+        - fareAmount must be > 0
+        - currency must be a 3-letter code
+        - cabinClass must be one of: ECONOMY, PREMIUM_ECONOMY, BUSINESS, FIRST
+        - customerTier must be one of: NONE, SILVER, GOLD, PLATINUM
+      operationId: computePointsQuote
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuoteRequest'
+            examples:
+              example:
+                value:
+                  fareAmount: 123.45
+                  currency: GBP
+                  cabinClass: ECONOMY
+                  customerTier: SILVER
+                  promoCode: SUMMER25
+      responses:
+        '200':
+          description: Quote successfully computed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuoteResponse'
+              examples:
+                example:
+                  value:
+                    basePoints: 123
+                    tierBonus: 18
+                    promoBonus: 12
+                    totalPoints: 153
+                    effectiveFxRate: 1.25
+                    warnings: []
+        '400':
+          description: Request validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              examples:
+                invalidCurrency:
+                  value:
+                    error: VALIDATION_ERROR
+                    message: Invalid currency code
+                    timestamp: "2026-01-19T12:34:56Z"
+        '500':
+          description: Unexpected internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              examples:
+                internal:
+                  value:
+                    error: INTERNAL_ERROR
+                    message: An error occurred processing your request
+                    timestamp: "2026-01-19T12:34:56Z"
+  /health:
+    get:
+      summary: Health check
+      operationId: health
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              examples:
+                example:
+                  value:
+                    status: UP
+                    timestamp: 1737283200000
+  /metrics:
+    get:
+      summary: Prometheus metrics
+      description: |
+        Exposes Prometheus-formatted metrics when observability.metricsEnabled=true.
+        Note: This endpoint may be served on a dedicated metrics server/port.
+      operationId: metrics
+      responses:
+        '200':
+          description: Prometheus metrics scrape
+          content:
+            text/plain:
+              schema:
+                type: string
+components:
+  schemas:
+    QuoteRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - fareAmount
+        - currency
+        - cabinClass
+        - customerTier
+      properties:
+        fareAmount:
+          type: number
+          format: double
+          minimum: 0
+          exclusiveMinimum: true
+          description: Fare amount in the provided currency.
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+          description: 3-letter currency code (e.g., USD, GBP, EUR).
+        cabinClass:
+          $ref: '#/components/schemas/TravelCabin'
+        customerTier:
+          $ref: '#/components/schemas/MemberLevel'
+        promoCode:
+          type: string
+          nullable: true
+          description: Optional promotion code.
+    QuoteResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - basePoints
+        - tierBonus
+        - promoBonus
+        - totalPoints
+        - effectiveFxRate
+        - warnings
+      properties:
+        basePoints:
+          type: integer
+          format: int32
+        tierBonus:
+          type: integer
+          format: int32
+        promoBonus:
+          type: integer
+          format: int32
+        totalPoints:
+          type: integer
+          format: int32
+        effectiveFxRate:
+          type: number
+          format: double
+          description: Effective FX rate applied to normalize to the service base currency.
+        warnings:
+          type: array
+          items:
+            type: string
+          description: Optional warnings (e.g., PROMO_EXPIRES_SOON, POINTS_CAPPED_AT_MAX).
+    ApiError:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+        - message
+        - timestamp
+      properties:
+        error:
+          type: string
+          description: Error code.
+        message:
+          type: string
+          description: Human-readable error message.
+        timestamp:
+          type: string
+          description: ISO-8601 timestamp.
+    Health:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - timestamp
+      properties:
+        status:
+          type: string
+          example: UP
+        timestamp:
+          type: integer
+          format: int64
+          description: Epoch milliseconds.
+    TravelCabin:
+      type: string
+      enum:
+        - ECONOMY
+        - PREMIUM_ECONOMY
+        - BUSINESS
+        - FIRST
+    MemberLevel:
+      type: string
+      enum:
+        - NONE
+        - SILVER
+        - GOLD
+        - PLATINUM
